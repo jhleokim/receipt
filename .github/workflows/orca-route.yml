@@ -1,0 +1,44 @@
+# 종(jhleokim)이 이슈·PR 댓글을 "@obot ..."으로 쓰면 Orca 봇(New bot)이,
+# "@cnt ..."으로 쓰면 Orca 총괄(coordinator)이 처리한다.
+# Orca 봇의 "GitHub 댓글 라우터" 웹훅으로 넘긴다(주소는 저장소 시크릿 ORCA_HOOK_URL).
+name: orca-route
+
+on:
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  route:
+    if: >-
+      github.event.comment.user.login == 'jhleokim' &&
+      (startsWith(github.event.comment.body, '@obot') || startsWith(github.event.comment.body, '@cnt'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Orca로 보내기
+        env:
+          HOOK: ${{ secrets.ORCA_HOOK_URL }}
+          BODY: ${{ github.event.comment.body }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
+          IS_PR: ${{ github.event.issue.pull_request != null || github.event.pull_request != null }}
+          AUTHOR: ${{ github.event.comment.user.login }}
+          COMMENT_URL: ${{ github.event.comment.html_url }}
+          COMMENT_API_URL: ${{ github.event.comment.url }}
+        run: |
+          if [ -z "$HOOK" ]; then echo "ORCA_HOOK_URL 시크릿이 없음"; exit 1; fi
+          case "$BODY" in
+            @obot*) TARGET=obot ;;
+            *) TARGET=cnt ;;
+          esac
+          jq -n \
+            --arg target "$TARGET" --arg repo "$REPO" --argjson number "$NUMBER" \
+            --argjson is_pr "$IS_PR" --arg author "$AUTHOR" --arg body "$BODY" \
+            --arg comment_url "$COMMENT_URL" --arg comment_api_url "$COMMENT_API_URL" \
+            '{target:$target, repo:$repo, number:$number, is_pr:$is_pr, author:$author, body:$body, comment_url:$comment_url, comment_api_url:$comment_api_url}' \
+          | curl -fsS -X POST -H 'Content-Type: application/json' --data-binary @- "$HOOK" > /dev/null
+          echo "Orca로 보냄: $TARGET $REPO#$NUMBER"
